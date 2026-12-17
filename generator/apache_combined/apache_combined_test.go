@@ -319,6 +319,65 @@ func TestFormatAsApacheCombined_ParseFunc(t *testing.T) {
 	assert.GreaterOrEqual(t, len(parts), 9, "Combined Log Format should have enough fields to parse")
 }
 
+// The parsed map is what structured outputs such as OTLP send as the log
+// body, so every field has to hold the value its name says. The timestamp and
+// the three quoted fields all contain spaces, which a whitespace split
+// spreads across the fields after them.
+func TestParseApacheCombined(t *testing.T) {
+	line := `203.0.113.7 - alice [17/Dec/2026:19:07:29 +0100] "POST /api/v1/login?next=%2Fhome HTTP/1.1" 401 1532 "https://example.com/sign in" "Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0.0.0"`
+
+	parsed, err := parseApacheCombined(line)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]any{
+		"remote_host": "203.0.113.7",
+		"identity":    "-",
+		"user_id":     "alice",
+		"timestamp":   "17/Dec/2026:19:07:29 +0100",
+		"request":     "POST /api/v1/login?next=%2Fhome HTTP/1.1",
+		"status_code": "401",
+		"size":        "1532",
+		"referer":     "https://example.com/sign in",
+		"user_agent":  "Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0.0.0",
+	}, parsed)
+}
+
+func TestParseApacheCombined_Invalid(t *testing.T) {
+	_, err := parseApacheCombined("not an access log line")
+	assert.Error(t, err)
+}
+
+// Every generated record must parse into a request line and a numeric status.
+func TestFormatAsApacheCombined_ParsedFields(t *testing.T) {
+	logger := zaptest.NewLogger(t)
+	consumer := newMockConsumer()
+	generator, err := New(logger, 1, 10*time.Millisecond, consumer, embed.NopTelemetry())
+	require.NoError(t, err)
+
+	require.NoError(t, generator.Start(context.Background()))
+	require.Eventually(t, func() bool {
+		return len(consumer.writes()) >= 20
+	}, 5*time.Second, 10*time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel()
+	assert.NoError(t, generator.Stop(ctx))
+
+	consumer.mu.Lock()
+	records := append([]embed.LogRecord(nil), consumer.records...)
+	consumer.mu.Unlock()
+
+	requestPattern := regexp.MustCompile(`^[A-Z]+ \S+ HTTP/\d(\.\d)?$`)
+	statusPattern := regexp.MustCompile(`^\d{3}$`)
+	for _, rec := range records {
+		require.NotNil(t, rec.ParseFunc)
+		parsed, err := rec.ParseFunc(rec.Message)
+		require.NoError(t, err, rec.Message)
+		assert.Regexp(t, requestPattern, parsed["request"], rec.Message)
+		assert.Regexp(t, statusPattern, parsed["status_code"], rec.Message)
+	}
+}
+
 // discardConsumer implements embed.LogConsumer for benchmarking — discards all data
 type discardConsumer struct{}
 

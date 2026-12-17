@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"strings"
+	"regexp"
 	"sync"
 	"time"
 
@@ -322,41 +322,8 @@ func formatAsApacheCombined(data *apacheCombinedLogData, static *resource.Static
 	)
 
 	return embed.LogRecord{
-		Message: combinedLine,
-		ParseFunc: func(message string) (map[string]any, error) {
-			// Basic parsing - split by spaces but handle quoted fields
-			parts := strings.Fields(message)
-			if len(parts) < 9 {
-				return nil, fmt.Errorf("invalid Apache Combined log format: expected at least 9 fields, got %d", len(parts))
-			}
-
-			parsed := make(map[string]any)
-			parsed["remote_host"] = parts[0]
-			parsed["identity"] = parts[1]
-			parsed["user_id"] = parts[2]
-			// Timestamp is in brackets, need to extract it
-			if len(parts) > 3 {
-				parsed["timestamp"] = strings.Trim(parts[3], "[]")
-			}
-			// Request is quoted, need to extract it
-			if len(parts) > 4 {
-				parsed["request"] = strings.Trim(parts[4], `"`)
-			}
-			if len(parts) > 5 {
-				parsed["status_code"] = parts[5]
-			}
-			if len(parts) > 6 {
-				parsed["size"] = parts[6]
-			}
-			if len(parts) > 7 {
-				parsed["referer"] = strings.Trim(parts[7], `"`)
-			}
-			if len(parts) > 8 {
-				parsed["user_agent"] = strings.Trim(parts[8], `"`)
-			}
-
-			return parsed, nil
-		},
+		Message:   combinedLine,
+		ParseFunc: parseApacheCombined,
 		Metadata: embed.LogRecordMetadata{
 			Timestamp: data.timestamp,
 			Severity:  data.severity,
@@ -379,4 +346,32 @@ func (g *ApacheCombinedLogGenerator) recordWriteError(errorType string, err erro
 // SupportedTelemetry returns the telemetry types this generator produces.
 func (g *ApacheCombinedLogGenerator) SupportedTelemetry() []telemetry.Type {
 	return []telemetry.Type{telemetry.Logs}
+}
+
+// combinedLinePattern matches one Combined Log Format line. The timestamp is
+// bracketed and the request, referer and user agent are quoted because all
+// four can contain spaces, so the line cannot be split on whitespace.
+var combinedLinePattern = regexp.MustCompile(
+	`^(\S+) (\S+) (\S+) \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) (\S+) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"$`,
+)
+
+// parseApacheCombined splits a Combined Log Format line into its fields.
+// Structured outputs send the returned map as the log body.
+func parseApacheCombined(message string) (map[string]any, error) {
+	m := combinedLinePattern.FindStringSubmatch(message)
+	if m == nil {
+		return nil, fmt.Errorf("invalid Apache Combined log format: %q", message)
+	}
+
+	return map[string]any{
+		"remote_host": m[1],
+		"identity":    m[2],
+		"user_id":     m[3],
+		"timestamp":   m[4],
+		"request":     m[5],
+		"status_code": m[6],
+		"size":        m[7],
+		"referer":     m[8],
+		"user_agent":  m[9],
+	}, nil
 }
