@@ -3,6 +3,8 @@ package paloalto
 import (
 	"context"
 	"errors"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -245,6 +247,83 @@ func TestGeneratePaloAltoLog_Format(t *testing.T) {
 		}
 	}
 	assert.Greater(t, len(foundTypes), 1, "Expected variety in log types")
+}
+
+// assertPort fails unless s is a decimal port number.
+func assertPort(t *testing.T, s, name string) {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if assert.NoError(t, err, "%s should be numeric, got %q", name, s) {
+		assert.True(t, n >= 0 && n <= 65535, "%s out of range: %d", name, n)
+	}
+}
+
+// TestGenerateTrafficLog_Layout pins the TRAFFIC line to the column order
+// PAN-OS publishes for traffic logs. Consumers split the line on commas and
+// read values by position, so a shifted column silently changes meaning.
+func TestGenerateTrafficLog_Layout(t *testing.T) {
+	seenActions := map[string]bool{}
+	for range 500 {
+		line := generateTrafficLog("Jan 02 15:04:05", "2006/01/02 15:04:05", "0123456789")
+		f := strings.Split(line, ",")
+		require.GreaterOrEqual(t, len(f), 47, "TRAFFIC line should have at least 47 columns: %s", line)
+
+		assert.Equal(t, "TRAFFIC", f[3], "type")
+		assert.Contains(t, []string{"end", "deny", "drop"}, f[4], "subtype")
+		_, err := netip.ParseAddr(f[7])
+		assert.NoError(t, err, "source address %q", f[7])
+		_, err = netip.ParseAddr(f[8])
+		assert.NoError(t, err, "destination address %q", f[8])
+		assert.NotEmpty(t, f[11], "rule name")
+		assertPort(t, f[24], "source port")
+		assertPort(t, f[25], "destination port")
+		assert.Contains(t, []string{"tcp", "udp", "icmp"}, f[29], "protocol")
+		assert.Contains(t, []string{"allow", "deny", "drop"}, f[30], "action")
+
+		// Subtype and session end reason follow from the action.
+		action := f[30]
+		seenActions[action] = true
+		switch action {
+		case "allow":
+			assert.Equal(t, "end", f[4], "subtype for allow")
+			assert.Contains(t, []string{"aged-out", "tcp-fin"}, f[46], "session end reason for allow")
+		case "deny":
+			assert.Equal(t, "deny", f[4], "subtype for deny")
+			assert.Equal(t, "policy-deny", f[46], "session end reason for deny")
+		case "drop":
+			assert.Equal(t, "drop", f[4], "subtype for drop")
+			assert.Equal(t, "policy-deny", f[46], "session end reason for drop")
+		}
+
+		// Byte and packet totals are the sum of both directions.
+		num := func(i int) int {
+			n, err := strconv.Atoi(f[i])
+			require.NoError(t, err, "column %d should be numeric, got %q", i, f[i])
+			return n
+		}
+		assert.Equal(t, num(31), num(32)+num(33), "bytes = sent + received")
+		assert.Equal(t, num(34), num(44)+num(45), "packets = sent + received")
+	}
+	assert.Len(t, seenActions, 3, "all three actions should be generated")
+}
+
+// TestGenerateThreatLog_Layout pins the columns THREAT shares with TRAFFIC,
+// so the two log types cannot drift apart.
+func TestGenerateThreatLog_Layout(t *testing.T) {
+	for range 100 {
+		line := generateThreatLog("Jan 02 15:04:05", "2006/01/02 15:04:05", "0123456789")
+		f := strings.Split(line, ",")
+		require.GreaterOrEqual(t, len(f), 31, "THREAT line should have at least 31 columns: %s", line)
+
+		assert.Equal(t, "THREAT", f[3], "type")
+		_, err := netip.ParseAddr(f[7])
+		assert.NoError(t, err, "source address %q", f[7])
+		_, err = netip.ParseAddr(f[8])
+		assert.NoError(t, err, "destination address %q", f[8])
+		assertPort(t, f[24], "source port")
+		assertPort(t, f[25], "destination port")
+		assert.Equal(t, "alert", f[30], "action")
+	}
 }
 
 func TestGenerateRandomIP(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -277,9 +278,20 @@ func generateConfigLog(timestamp, dateTime, oldDateTime, sessionID string) strin
 		timestamp, dateTime, sessionID, oldDateTime, ip, action, user, method, status, detail)
 }
 
+// generateTrafficLog builds a TRAFFIC line in the column order PAN-OS
+// publishes for traffic logs. Receivers split the line on commas and read
+// values by position: subtype at 4, source and destination port at 24 and 25,
+// action at 30, session end reason at 46. No value may contain a comma.
 func generateTrafficLog(timestamp, dateTime, sessionID string) string {
 	actions := []string{"allow", "deny", "drop"}
 	action := actions[randInt(0, len(actions)-1)]
+
+	// Subtype, rule and session end reason follow from the action.
+	subtype, rule, endReason := action, "block-inbound", "policy-deny"
+	if action == "allow" {
+		endReasons := []string{"aged-out", "tcp-fin"}
+		subtype, rule, endReason = "end", "allow-outbound", endReasons[randInt(0, len(endReasons)-1)]
+	}
 
 	sourceIP := generateRandomIP()
 	destIP := generateRandomIP()
@@ -289,13 +301,44 @@ func generateTrafficLog(timestamp, dateTime, sessionID string) string {
 	protocols := []string{"tcp", "udp", "icmp"}
 	protocol := protocols[randInt(0, len(protocols)-1)]
 
-	bytes := randInt(50, 1000)
-	packets := randInt(1, 10)
+	bytesSent := randInt(25, 500)
+	bytesReceived := randInt(25, 500)
+	packetsSent := randInt(1, 5)
+	packetsReceived := randInt(0, 5)
+	elapsed := randInt(0, 300)
 
 	seqNum := randInt(100000, 999999)
 	seqNum2 := randInt(100000, 999999)
-	return fmt.Sprintf("%s 1,%s,%s,TRAFFIC,%s,2049,%s,%s,%s,%s,%s,,,incomplete,vsys1,untrusted,trusted,ethernet1/3,ethernet1/2,log-forwarding-default,%s,%d,1,%s,%s,%s,%s,0x400064,%s,%s,%d,%d,0,4,%d,7,any,0,0x0,0,4,0,aged-out,0,0,0,0,,from-policy,,,0,,0,,N/A,0,0,0,0",
-		timestamp, dateTime, sessionID, action, dateTime, sourceIP, destIP, sourceIP, destIP, dateTime, seqNum, sourcePort, destPort, sourcePort, destPort, protocol, action, bytes, packets, seqNum2)
+	return fmt.Sprintf("%s 1,%s,%s,TRAFFIC,%s,2049,%s,%s,%s,%s,%s,%s,,,incomplete,vsys1,untrusted,trusted,ethernet1/3,ethernet1/2,log-forwarding-default,%s,%d,1,%s,%s,%s,%s,0x400064,%s,%s,%d,%d,%d,%d,%s,%d,any,0,%d,0x0,%s,%s,0,%d,%d,%s,0,0,0,0,,from-policy,,,0,,0,,N/A,0,0,0,0",
+		timestamp, dateTime, sessionID, subtype, dateTime, sourceIP, destIP, sourceIP, destIP, rule,
+		dateTime, seqNum, sourcePort, destPort, sourcePort, destPort, protocol, action,
+		bytesSent+bytesReceived, bytesSent, bytesReceived, packetsSent+packetsReceived, dateTime, elapsed,
+		seqNum2, locationForIP(sourceIP), locationForIP(destIP), packetsSent, packetsReceived, endReason)
+}
+
+// locationForIP returns what PAN-OS puts in the source and destination
+// country columns: the private range for an RFC 1918 address, a country
+// name otherwise.
+func locationForIP(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return "unknown"
+	}
+	for _, r := range privateRanges {
+		if r.prefix.Contains(addr) {
+			return r.label
+		}
+	}
+	return "United States"
+}
+
+var privateRanges = []struct {
+	prefix netip.Prefix
+	label  string
+}{
+	{netip.MustParsePrefix("10.0.0.0/8"), "10.0.0.0-10.255.255.255"},
+	{netip.MustParsePrefix("172.16.0.0/12"), "172.16.0.0-172.31.255.255"},
+	{netip.MustParsePrefix("192.168.0.0/16"), "192.168.0.0-192.168.255.255"},
 }
 
 func generateThreatLog(timestamp, dateTime, sessionID string) string {

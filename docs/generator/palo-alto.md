@@ -6,8 +6,10 @@ The Palo Alto generator generates realistic Palo Alto firewall syslog entries in
 
 ## Example Logs
 
+A TRAFFIC log. The columns follow the field order PAN-OS publishes for traffic logs: subtype at position 4 (counting from 0), source and destination port at 24 and 25, action at 30, session end reason at 46.
+
 ```
-1,2024/01/15 10:30:45,001234567890,SYSTEM,threat,2049,2024/01/15 10:30:45,192.0.2.10,10.0.0.1,0.0.0.0,0.0.0.0,rule1,,,inbound,vsys1,trust,untrust,ethernet1/1,ethernet1/2,Forward,1,2024/01/15 10:30:45,123456,1,62873,0,0,0x0,tcp,allow,2049,2024/01/15 10:30:45,10,any,0,1234567890,0x8000000000000000,192.168.1.0-192.168.1.255,United States,0,1,0,aged-out,0,0,0,0,,N/A,0,0,0,0,,,from-policy,,,0,,0,,N/A,unknown,AppThreat-0000,0x0,0x0000000000000000
+Dec 22 15:37:10 1,2026/12/22 15:37:10,04173180097,TRAFFIC,end,2049,2026/12/22 15:37:10,139.47.78.51,192.168.206.90,139.47.78.51,192.168.206.90,allow-outbound,,,incomplete,vsys1,untrusted,trusted,ethernet1/3,ethernet1/2,log-forwarding-default,2026/12/22 15:37:10,613678,1,5986,22,5986,22,0x400064,udp,allow,398,198,200,5,2026/12/22 15:37:10,83,any,0,109604,0x0,United States,192.168.0.0-192.168.255.255,0,5,0,aged-out,0,0,0,0,,from-policy,,,0,,0,,N/A,0,0,0,0
 ```
 
 ## Configuration
